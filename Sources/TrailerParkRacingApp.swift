@@ -1,210 +1,144 @@
-import SwiftUI
+import UIKit
 import WebKit
 
+// Plain UIKit shell for maximum sideload/LiveContainer compatibility.
+// No SwiftUI, no iOS 26-only APIs. Deployment target iOS 16.
+
 @main
-struct TrailerParkRacingApp: App {
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-                .preferredColorScheme(.dark)
-        }
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = ViewController()
+        window.overrideUserInterfaceStyle = .dark
+        window.makeKeyAndVisible()
+        self.window = window
+        return true
     }
 }
 
-// MARK: - Liquid Glass helpers (iOS 26+ glass, material fallback below)
+final class ViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    private var webView: WKWebView!
+    private var loadingView: UIView!
+    private var progressView: UIProgressView!
+    private var reloadButton: UIButton!
+    private var progressObservation: NSKeyValueObservation?
+    private var didHideLoading = false
 
-private struct GlassSurface: ViewModifier {
-    var cornerRadius: CGFloat = 28
-    var interactive: Bool = false
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            if interactive {
-                content.glassEffect(.regular.interactive(),
-                                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            } else {
-                content.glassEffect(.regular,
-                                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            }
-        } else {
-            content
-                .background(.ultraThinMaterial,
-                            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
-                )
-        }
-    }
-}
-
-private extension View {
-    func glassSurface(cornerRadius: CGFloat = 28, interactive: Bool = false) -> some View {
-        modifier(GlassSurface(cornerRadius: cornerRadius, interactive: interactive))
-    }
-}
-
-// MARK: - Web view state
-
-final class WebViewModel: ObservableObject {
-    @Published var isLoading = true
-    @Published var progress: Double = 0
-    weak var webView: WKWebView?
-
-    func reload() {
-        isLoading = true
-        webView?.reload()
-    }
-}
-
-// MARK: - Root view
-
-struct ContentView: View {
-    @StateObject private var model = WebViewModel()
-
-    var body: some View {
-        ZStack {
-            // Dark glass-friendly backdrop behind everything.
-            LinearGradient(
-                colors: [Color(red: 0.10, green: 0.03, blue: 0.05),
-                         Color(red: 0.03, green: 0.03, blue: 0.05),
-                         Color.black],
-                startPoint: .top, endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            GameWebView(model: model)
-                .ignoresSafeArea()
-
-            // Floating glass chrome: reload button, safe-area correct.
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    reloadButton
-                }
-            }
-            .padding(.trailing, 16)
-            .padding(.bottom, 10)
-            .opacity(model.isLoading ? 0 : 1)
-            .animation(.easeInOut(duration: 0.35), value: model.isLoading)
-
-            if model.isLoading {
-                LoadingView(progress: model.progress)
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.45), value: model.isLoading)
-        .statusBarHidden(false)
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 0.027, green: 0.035, blue: 0.059, alpha: 1)
+        setupWebView()
+        setupLoadingView()
+        setupReloadButton()
+        loadBundledGame()
     }
 
-    @ViewBuilder
-    private var reloadButton: some View {
-        let button = Button {
-            model.reload()
-        } label: {
-            Image(systemName: "arrow.clockwise")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 46, height: 46)
-        }
-        .accessibilityLabel("Reload")
-
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer {
-                button.glassEffect(.regular.interactive(), in: Circle())
-            }
-        } else {
-            button.glassSurface(cornerRadius: 23, interactive: true)
-        }
-    }
-}
-
-// MARK: - Glass loading screen
-
-struct LoadingView: View {
-    var progress: Double
-
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.12, green: 0.03, blue: 0.05),
-                         Color(red: 0.03, green: 0.03, blue: 0.05),
-                         Color.black],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
-
-            // Soft red glow behind the glass card.
-            Circle()
-                .fill(Color(red: 0.88, green: 0.11, blue: 0.13).opacity(0.35))
-                .frame(width: 340, height: 340)
-                .blur(radius: 90)
-
-            VStack(spacing: 22) {
-                Image("Logo")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 210, height: 210)
-                    .clipShape(RoundedRectangle(cornerRadius: 44, style: .continuous))
-                    .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
-
-                VStack(spacing: 6) {
-                    Text("Trailer Park Racing")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                    Text("Loading the track…")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.65))
-                }
-
-                // Glass progress capsule.
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.14))
-                        Capsule()
-                            .fill(LinearGradient(colors: [.red, .orange],
-                                                 startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(14, geo.size.width * min(max(progress, 0.08), 1)))
-                            .animation(.easeInOut(duration: 0.25), value: progress)
-                    }
-                }
-                .frame(width: 200, height: 7)
-            }
-            .padding(.horizontal, 34)
-            .padding(.vertical, 38)
-            .glassSurface(cornerRadius: 36)
-            .padding(.horizontal, 28)
-        }
-    }
-}
-
-// MARK: - WKWebView wrapper
-
-struct GameWebView: UIViewRepresentable {
-    @ObservedObject var model: WebViewModel
-
-    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
-
-    func makeUIView(context: Context) -> WKWebView {
+    private func setupWebView() {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        // Persistent website data store so the game's on-phone save survives relaunches.
+        // Persistent store so the on-phone save survives relaunches.
         config.websiteDataStore = .default()
 
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = context.coordinator
-        webView.uiDelegate = context.coordinator
+        webView = WKWebView(frame: view.bounds, configuration: config)
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.bounces = false
         webView.allowsBackForwardNavigationGestures = false
-        model.webView = webView
+        view.addSubview(webView)
 
-        context.coordinator.observe(webView)
+        progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] webView, _ in
+            DispatchQueue.main.async {
+                self?.progressView?.progress = Float(max(0.08, min(1, webView.estimatedProgress)))
+            }
+        }
+    }
 
+    private func setupLoadingView() {
+        loadingView = UIView(frame: view.bounds)
+        loadingView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        loadingView.backgroundColor = view.backgroundColor
+
+        let logo = UIImageView(image: UIImage(named: "Logo"))
+        logo.contentMode = .scaleAspectFit
+        logo.translatesAutoresizingMaskIntoConstraints = false
+
+        let title = UILabel()
+        title.text = "Trailer Park Racing"
+        title.font = UIFont.systemFont(ofSize: 22, weight: .bold)
+        title.textColor = .white
+        title.textAlignment = .center
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let subtitle = UILabel()
+        subtitle.text = "Loading the track…"
+        subtitle.font = UIFont.systemFont(ofSize: 15)
+        subtitle.textColor = UIColor.white.withAlphaComponent(0.65)
+        subtitle.textAlignment = .center
+        subtitle.translatesAutoresizingMaskIntoConstraints = false
+
+        progressView = UIProgressView(progressViewStyle: .default)
+        progressView.progressTintColor = UIColor(red: 0.88, green: 0.11, blue: 0.13, alpha: 1)
+        progressView.trackTintColor = UIColor.white.withAlphaComponent(0.15)
+        progressView.progress = 0.08
+        progressView.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = UIStackView(arrangedSubviews: [logo, title, subtitle, progressView])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        loadingView.addSubview(stack)
+        view.addSubview(loadingView)
+
+        NSLayoutConstraint.activate([
+            logo.widthAnchor.constraint(equalToConstant: 200),
+            logo.heightAnchor.constraint(equalToConstant: 200),
+            progressView.widthAnchor.constraint(equalToConstant: 200),
+            stack.centerXAnchor.constraint(equalTo: loadingView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: loadingView.centerYAnchor),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: loadingView.leadingAnchor, constant: 28),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: loadingView.trailingAnchor, constant: -28)
+        ])
+    }
+
+    private func setupReloadButton() {
+        reloadButton = UIButton(type: .system)
+        reloadButton.setImage(UIImage(systemName: "arrow.clockwise"), for: .normal)
+        reloadButton.tintColor = .white
+        reloadButton.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        reloadButton.layer.cornerRadius = 23
+        reloadButton.accessibilityLabel = "Reload"
+        reloadButton.alpha = 0
+        reloadButton.translatesAutoresizingMaskIntoConstraints = false
+        reloadButton.addTarget(self, action: #selector(reloadTapped), for: .touchUpInside)
+        view.addSubview(reloadButton)
+        NSLayoutConstraint.activate([
+            reloadButton.widthAnchor.constraint(equalToConstant: 46),
+            reloadButton.heightAnchor.constraint(equalToConstant: 46),
+            reloadButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            reloadButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10)
+        ])
+    }
+
+    @objc private func reloadTapped() {
+        didHideLoading = false
+        loadingView.alpha = 1
+        loadingView.isHidden = false
+        reloadButton.alpha = 0
+        webView.reload()
+    }
+
+    private func loadBundledGame() {
         if let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Resources")
             ?? Bundle.main.url(forResource: "index", withExtension: "html") {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -214,72 +148,66 @@ struct GameWebView: UIViewRepresentable {
                 baseURL: nil
             )
         }
-        return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
-
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
-        private let model: WebViewModel
-        private var progressObservation: NSKeyValueObservation?
-
-        init(model: WebViewModel) { self.model = model }
-
-        func observe(_ webView: WKWebView) {
-            progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] _, change in
-                guard let value = change.newValue else { return }
-                DispatchQueue.main.async { self?.model.progress = value }
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            DispatchQueue.main.async {
-                self.model.progress = 1
-                // Brief beat so the glass loading card fades smoothly, not abruptly.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    self.model.isLoading = false
-                }
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            DispatchQueue.main.async { self.model.isLoading = false }
-        }
-
-        func webView(_ webView: WKWebView,
-                     didFailProvisionalNavigation navigation: WKNavigation!,
-                     withError error: Error) {
-            DispatchQueue.main.async { self.model.isLoading = false }
-        }
-
-        // External http(s) links open in Safari; bundled file pages stay in-app.
-        func webView(_ webView: WKWebView,
-                     decidePolicyFor navigationAction: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard let url = navigationAction.request.url else {
-                decisionHandler(.allow)
-                return
-            }
-            if url.isFileURL || url.scheme == "about" || url.scheme == "data" {
-                decisionHandler(.allow)
-            } else if url.scheme == "http" || url.scheme == "https" {
-                UIApplication.shared.open(url)
-                decisionHandler(.cancel)
-            } else {
-                decisionHandler(.cancel)
-            }
-        }
-
-        // target="_blank" links also go to Safari.
-        func webView(_ webView: WKWebView,
-                     createWebViewWith configuration: WKWebViewConfiguration,
-                     for navigationAction: WKNavigationAction,
-                     windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let url = navigationAction.request.url,
-               url.scheme == "http" || url.scheme == "https" {
-                UIApplication.shared.open(url)
-            }
-            return nil
+    private func hideLoading() {
+        guard !didHideLoading else { return }
+        didHideLoading = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self = self else { return }
+            UIView.animate(withDuration: 0.35, animations: {
+                self.loadingView.alpha = 0
+                self.reloadButton.alpha = 1
+            }, completion: { _ in
+                self.loadingView.isHidden = true
+            })
         }
     }
+
+    // MARK: WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        progressView.progress = 1
+        hideLoading()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        hideLoading()
+    }
+
+    func webView(_ webView: WKWebView,
+                 didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        hideLoading()
+    }
+
+    // External http(s) links open in Safari; bundled file pages stay in-app.
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else {
+            decisionHandler(.allow)
+            return
+        }
+        if url.isFileURL || url.scheme == "about" || url.scheme == "data" {
+            decisionHandler(.allow)
+        } else if url.scheme == "http" || url.scheme == "https" {
+            UIApplication.shared.open(url)
+            decisionHandler(.cancel)
+        } else {
+            decisionHandler(.cancel)
+        }
+    }
+
+    func webView(_ webView: WKWebView,
+                 createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = navigationAction.request.url,
+           url.scheme == "http" || url.scheme == "https" {
+            UIApplication.shared.open(url)
+        }
+        return nil
+    }
+
 }
