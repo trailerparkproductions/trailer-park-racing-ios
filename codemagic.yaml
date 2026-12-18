@@ -5,6 +5,8 @@ workflows:
     max_build_duration: 60
     environment:
       xcode: latest
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
     scripts:
       - name: Show Xcode version
         script: |
@@ -31,6 +33,9 @@ workflows:
           echo "App: $APP_PATH"
           test -n "$APP_PATH"
           ls "$APP_PATH"
+          test -f "$APP_PATH/Resources/index.html"
+          /usr/libexec/PlistBuddy -c "Print :UILaunchScreen" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleDisplayName" "$APP_PATH/Info.plist"
           rm -rf Payload TrailerParkRacing.ipa
           mkdir Payload
           cp -R "$APP_PATH" Payload/
